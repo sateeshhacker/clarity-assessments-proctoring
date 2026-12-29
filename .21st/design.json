@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "project": {
+    "name": "assessment-candidate-portal",
+    "productType": "Real-time online assessment and live proctoring platform",
+    "stack": ["HTML5", "CSS3", "Vanilla ES Modules", "Node.js", "Express", "ws", "MediaRecorder", "MediaSource"]
+  },
+  "sources": {
+    "tokens": ["public/styles.css", "public/proctor.css"],
+    "components": ["public/proctor.js", "public/app.js"],
+    "assets": [],
+    "instructions": ["README.md"]
+  },
+  "design": {
+    "colorMode": "light",
+    "colors": {
+      "primary": "#2456d5",
+      "primaryHover": "#1945ba",
+      "ink": "#182840",
+      "muted": "#637187",
+      "surface": "#ffffff",
+      "canvas": "#f5f7fb",
+      "border": "#e2e7ef",
+      "success": "#16815e",
+      "warning": "#9b6717",
+      "videoStage": "#182940",
+      "focusStage": "#0f1d32"
+    },
+    "typography": {
+      "fontFamily": "Inter, \"Segoe UI\", Arial, sans-serif",
+      "numeric": "tabular-nums"
+    },
+    "spacing": {
+      "cardRadius": "10px",
+      "buttonRadius": "7px"
+    },
+    "radius": {
+      "sm": "4px",
+      "md": "7px",
+      "lg": "10px"
+    },
+    "shadows": {
+      "card": "0 3px 5px #21344c02",
+      "focus": "0 12px 30px #1e428014"
+    },
+    "motion": {
+      "transition": "0.15s"
+    },
+    "density": "medium"
+  },
+  "components": {
+    "installed": ["candidate-tile", "stream-player", "chat-popover"],
+    "preferredPrimitives": ["card", "status-pill", "media-pane", "icon-popover"],
+    "patterns": ["10-candidate-grid", "isolated-70-30-focus", "chat-icon-dropdown"]
+  },
+  "constraints": {
+    "must": [
+      "Show all 10 candidate live cameras in Home view",
+      "Include live screen recording stream per candidate",
+      "Click camera or screen to hide other 9 candidates and enter 70/30 split focus",
+      "Use a chat icon with dropdown popover instead of a permanent separate chat column",
+      "Maintain Clarity Assessments palette and WCAG focus states"
+    ],
+    "avoid": [
+      "Permanent separate chat sidebar div occupying grid space",
+      "70/30 or percentage label clutter on buttons",
+      "WebRTC or external CSS frameworks"
+    ]
+  },
+  "decisions": [],
+  "evidence": [],
+  "generatedAt": "2026-12-29T17:46:24.079Z"
+}
