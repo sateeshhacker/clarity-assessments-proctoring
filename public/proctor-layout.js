@@ -31,7 +31,7 @@ export function headerMarkup(account) {
 
 export function dashboardMarkup(account) {
   const filter = (value, symbol, countId, label, extra = '') => `<button class="summary-filter ${value === 'all' ? 'active' : ''} ${extra}" data-filter="${value}" aria-pressed="${value === 'all'}" title="${label}"><span class="filter-icon">${icon(symbol)}</span><b id="${countId}">0</b><span class="filter-label">${label}</span></button>`;
-  return `${headerMarkup(account)}<main class="proctor-page">
+  return `${headerMarkup(account)}<div class="portal-tabs" role="tablist" aria-label="Proctor workspace"><button id="monitoring-tab" type="button" role="tab" aria-selected="true" aria-controls="monitoring-panel">Live monitoring</button><button id="assessments-tab" type="button" role="tab" aria-selected="false" aria-controls="assessment-panel" tabindex="-1">Assessments & enrollment</button><button id="questions-tab" type="button" role="tab" aria-selected="false" aria-controls="questions-panel" tabindex="-1">Questions & answers</button></div><section id="questions-panel" class="assessment-page" role="tabpanel" aria-labelledby="questions-tab" hidden></section><section id="assessment-panel" class="assessment-page" role="tabpanel" aria-labelledby="assessments-tab" hidden></section><main id="monitoring-panel" class="proctor-page" role="tabpanel" aria-labelledby="monitoring-tab">
     <div class="monitor-toolbar">
       <nav id="proctor-summary" class="proctor-summary" aria-label="Filter candidates">
         ${filter('all', 'users', 'assigned-count', 'All candidates')}

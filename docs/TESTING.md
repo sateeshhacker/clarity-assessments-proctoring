@@ -123,3 +123,13 @@ npm run test:proctor:capacity
 ```
 
 Browser tests request actual camera access. Close applications holding the camera first.
+
+
+## Assessment management update
+
+See [ASSESSMENT-MANAGEMENT.md](ASSESSMENT-MANAGEMENT.md) for verification steps. The full automated suite passes 27 checks, the new assessment browser suite passes 7 checks, and the existing proctor UI regression suite passes 6 checks. Screenshots: `test-results/assessment-enrollment.png`, `assessment-mapping.png`, and `assessment-mobile.png`.
+
+
+## Proctor-authored papers and multiple attempts
+
+Latest verification: 28 automated checks; 6 question/attempt browser checks; 8 assessment-management browser checks; 10 candidate exam/chat checks; 6 proctor UI checks. The question/attempt browser test completes two real camera/screen attempts, checks server-side scores and stale-attempt rejection, then verifies Completed placement and an independent second assessment. See [the current workflow and API guide](ASSESSMENT-MANAGEMENT.md). Earlier single-assessment descriptions above are historical.

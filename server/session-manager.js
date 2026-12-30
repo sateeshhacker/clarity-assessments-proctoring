@@ -11,11 +11,11 @@ export class SessionManager {
   registerCandidate(candidate, ws, sessionId) {
     const old = this.candidates.get(candidate.id);
     if (old?.ws && old.ws.readyState !== WebSocket.CLOSED) throw new Error('Candidate already has an active connection. Close the other tab first.');
-    const assigned = [...this.candidates.values()].filter(c => c.proctorId === candidate.proctorId && c.id !== candidate.id);
+    const assigned = [...this.candidates.values()].filter(c => c.proctorId === candidate.proctorId && c.id !== candidate.id && c.connected);
     if (assigned.length >= 10) throw new Error('Proctor capacity reached.');
     const streams = old?.streams || { camera: emptyStream(), screen: emptyStream() };
     for (const kind of STREAM_KINDS) { streams[kind].streaming = false; streams[kind].generation = null; }
-    const entry = { id: candidate.id, proctorId: candidate.proctorId, chunks: 0, bytes: 0, firstChunkAt: null, lastChunkAt: null, ...old, streams, ws, sessionId, connected: true, streaming: false, cameraActive: null, screenActive: null, registered: false, generation: null, reconnects: (old?.reconnects ?? -1) + 1 };
+    const entry = { id: candidate.id, proctorId: candidate.proctorId, chunks: 0, bytes: 0, firstChunkAt: null, lastChunkAt: null, ...old, proctorId: candidate.proctorId, streams, ws, sessionId, connected: true, streaming: false, cameraActive: null, screenActive: null, registered: false, generation: null, reconnects: (old?.reconnects ?? -1) + 1 };
     this.candidates.set(candidate.id, entry); return entry;
   }
   registerProctor(id, ws, sessionId) {

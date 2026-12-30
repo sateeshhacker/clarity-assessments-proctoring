@@ -17,7 +17,7 @@ try {
   await page.screenshot({ path: 'test-results/login.png', fullPage: true });
   await page.locator('#username').fill('candidate01'); await page.locator('#password').fill('wrong'); await page.locator('#login-button').click(); await expect(page.locator('#login-error')).toContainText('Invalid'); pass('Invalid credential feedback');
   await page.locator('#show-password').click(); await expect(page.locator('#password')).toHaveAttribute('type', 'text'); pass('Show password control');
-  await page.locator('#password').fill('Candidate@123'); await page.locator('#login-button').click(); await expect(page.locator('#consent')).toBeVisible(); await expect(page.locator('#proceed')).toBeDisabled(); pass('Valid login and consent gating');
+  await page.locator('#password').fill('Candidate@123'); await page.locator('#login-button').click(); await page.locator('[data-launch-assessment=EXAM001]').click(); await expect(page.locator('#consent')).toBeVisible(); await expect(page.locator('#proceed')).toBeDisabled(); pass('Valid login and consent gating');
   await page.screenshot({ path: 'test-results/instructions.png', fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 }); const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth); if (overflow) throw new Error('Mobile instructions overflow'); await page.screenshot({ path: 'test-results/mobile.png', fullPage: true }); pass('Mobile instructions layout'); await page.setViewportSize({ width: 1440, height: 1000 });
   await page.locator('#consent').check(); await page.locator('#proceed').click();

@@ -21,7 +21,11 @@ export const candidates = new Map(
     ];
   })
 );
-export const proctors = new Map([['proctor01', { name: 'Test Proctor 01', id: 'PROCTOR001', username: 'proctor01', passwordHash: scryptSync(process.env.PROCTOR_PASSWORD || 'Proctor@123', salt, 64) }]]);
+export const proctors = new Map(Array.from({ length: 3 }, (_, index) => {
+  const num = String(index + 1).padStart(2, '0');
+  const username = `proctor${num}`;
+  return [username, { name: `Test Proctor ${num}`, id: `PROCTOR${String(index + 1).padStart(3, '0')}`, username, passwordHash: scryptSync(process.env.PROCTOR_PASSWORD || 'Proctor@123', salt, 64) }];
+}));
 export function verifyPassword(password, candidate) { return timingSafeEqual(scryptSync(password, salt, 64), candidate?.passwordHash || Buffer.alloc(64)); }
 export function publicCandidate(c) { const { passwordHash, ...safe } = c; return safe; }
 export const video = { width: 640, height: 360, frameRate: 15, bitrate: 300000, chunkMs: 250, maxBufferedBytes: 1048576, mimeTypes: ['video/webm;codecs=vp8', 'video/webm;codecs=vp9', 'video/webm', 'video/mp4'] };

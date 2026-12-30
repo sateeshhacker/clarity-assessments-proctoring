@@ -23,7 +23,7 @@ try {
   await expect(proctor.locator('#proctor-login-error')).toContainText('Invalid'); pass('Invalid proctor credentials display error');
 
   await candidate.goto(origin);
-  await candidate.locator('#username').fill('candidate01'); await candidate.locator('#password').fill('Candidate@123'); await candidate.locator('#login-button').click();
+  await candidate.locator('#username').fill('candidate01'); await candidate.locator('#password').fill('Candidate@123'); await candidate.locator('#login-button').click(); await candidate.locator('[data-launch-assessment=EXAM001]').click();
   await candidate.locator('#consent').check(); await candidate.locator('#proceed').click(); await candidate.locator('#run-checks').click();
   await expect(candidate.locator('#run-checks')).toBeEnabled({ timeout: 20000 });
   const cameraError = await candidate.locator('#check-error').textContent();

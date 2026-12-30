@@ -1,8 +1,8 @@
 import { WebSocket } from 'ws';
 import { verifyPassword, publicCandidate } from './config.js';
 
-// Read-only monitoring role. It never receives candidate answers or credentials.
-export function createProctorPortal({ app, manager, candidates, proctors, exams, attempts, publicDir }) {
+// Monitoring is assignment-scoped; assessment management never exposes answers or credentials.
+export function createProctorPortal({ app, manager, candidates, proctors, exams, attempts, publicDir, assessments }) {
   const proctorFor = req => [...proctors.values()].find(p => p.id === req.session?.proctorId);
   const auth = (req, res, next) => proctorFor(req) ? next() : res.status(401).json({ error: 'Please sign in as a proctor.' });
   const assigned = id => [...candidates.values()].filter(c => c.proctorId === id);
@@ -47,6 +47,16 @@ export function createProctorPortal({ app, manager, candidates, proctors, exams,
       req.session.save(err => err ? next(err) : res.json({ proctor: publicCandidate(account) }));
     });
   });
+  app.get('/api/proctor/assessments', auth, (req, res) => res.json(assessments.list(proctorFor(req).id)));
+  const manage = action => (req, res, next) => {
+    try { res.json(action(req, proctorFor(req).id)); }
+    catch (error) { if (error.status) res.status(error.status).json({ error: error.message }); else next(error); }
+  };
+  app.post('/api/proctor/assessments', auth, manage((req, actor) => assessments.create(req.body, actor)));
+  app.post('/api/proctor/assessments/:id/enrollment', auth, manage((req, actor) => assessments.enroll(req.params.id, req.body, actor)));
+  app.get('/api/proctor/assessments/:id/paper', auth, manage((req, actor) => assessments.paper(req.params.id, actor)));
+  app.post('/api/proctor/assessments/:id/paper', auth, manage((req, actor) => assessments.savePaper(req.params.id, req.body, actor)));
+  app.post('/api/proctor/assessments/:id/publish', auth, manage((req, actor) => assessments.publish(req.params.id, actor)));
   app.get('/api/proctor/me', auth, (req, res) => res.json({ proctor: publicCandidate(proctorFor(req)), maxCandidates: 10 }));
   app.get('/api/proctor/candidates', auth, (req, res) => res.json({ candidates: snapshot(proctorFor(req).id), serverNow: Date.now() }));
   app.post('/api/proctor/logout', auth, (req, res) => {
@@ -70,7 +80,7 @@ export function createProctorPortal({ app, manager, candidates, proctors, exams,
     };
     const fail = message => { send('ERROR', { message }); ws.close(1008, message); };
     const status = () => send('CANDIDATE_SNAPSHOT', { candidates: snapshot(account.id), serverNow: Date.now() });
-    const allowed = new Set(assigned(account.id).map(c => c.id));
+    const allowed = { has: id => assigned(account.id).some(c => c.id === id), [Symbol.iterator]: function* () { yield* assigned(account.id).map(c => c.id); } };
     const validSelection = ids => Array.isArray(ids) && ids.length <= 10 && new Set(ids).size === ids.length && ids.every(id => typeof id === 'string' && allowed.has(id));
     const timeout = setTimeout(() => { if (!proctor.registered) fail('Registration timed out.'); }, 10000);
     let rateStart = Date.now(), rateCount = 0;

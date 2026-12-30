@@ -1,3 +1,5 @@
+import { mountQuestionAuthor } from './question-author.js';
+import { mountAssessments } from './assessment-admin.js';
 import { StreamPlayer } from './stream-player.js';
 import { icon, headerMarkup, dashboardMarkup } from './proctor-layout.js';
 
@@ -56,6 +58,26 @@ function login(message = '') {
 async function dashboard() {
   const data = await api('/candidates');
   root.innerHTML = dashboardMarkup(account);
+  const loadAssessments = mountAssessments(api);
+  const loadQuestions = mountQuestionAuthor(api);
+  const tabs = ['monitoring', 'assessments', 'questions'];
+  const switchTab = async name => {
+    for (const tab of tabs) {
+      const active = tab === name;
+      $(tab === 'assessments' ? 'assessment-panel' : `${tab}-panel`).hidden = !active;
+      $(`${tab}-tab`).setAttribute('aria-selected', String(active)); $(`${tab}-tab`).tabIndex = active ? 0 : -1;
+    }
+    if (name === 'assessments') await loadAssessments();
+    if (name === 'questions') await loadQuestions();
+  };
+  tabs.forEach(name => { $(`${name}-tab`).onclick = () => switchTab(name); });
+  document.querySelector('.portal-tabs').onkeydown = event => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const current = tabs.findIndex(name => $(`${name}-tab`).getAttribute('aria-selected') === 'true');
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? 2 : (current + (event.key === 'ArrowLeft' ? 2 : 1)) % 3;
+    $(`${tabs[next]}-tab`).focus(); switchTab(tabs[next]);
+  };
   $('proctor-logout').onclick = async () => {
     cleanup();
     try { await api('/logout', {}); history.replaceState({}, '', '/proctor/login'); login(); }
@@ -496,7 +518,14 @@ function connect() {
   socket = ws; ws.binaryType = 'arraybuffer'; pendingChunk = null;
   connectionStatus(retryAttempt ? 'Reconnecting…' : 'Connecting…');
   connectionTimer = setTimeout(() => ws.close(), 10000);
-  ws.onopen = () => send('REGISTER_PROCTOR', { candidateIds: selectedIds(), screenCandidateIds: selectedIds() });
+  ws.onopen = async () => {
+    try {
+      const current = await api('/candidates');
+      if (socket !== ws || ws.readyState !== WebSocket.OPEN) return;
+      applySnapshot(current.candidates);
+      send('REGISTER_PROCTOR', { candidateIds: selectedIds(), screenCandidateIds: selectedIds() });
+    } catch { ws.close(4000, 'Refresh roster before reconnecting'); }
+  };
   ws.onmessage = event => {
     if (typeof event.data !== 'string') {
       const metadata = pendingChunk; pendingChunk = null;

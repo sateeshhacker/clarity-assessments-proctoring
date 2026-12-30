@@ -5,11 +5,12 @@ import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
 import { candidates as defaultCandidates, proctors as defaultProctors, publicCandidate, verifyPassword, video, screen } from './config.js';
-import { questions } from './questions.js';
 import { SessionManager } from './session-manager.js';
+import { createAssessments } from './assessments.js';
 import { createProctorPortal } from './proctor.js';
 
-export function createApp({ origin = process.env.APP_ORIGIN || 'http://localhost:3000', durationSeconds, diagnosticsLog = false, candidates = defaultCandidates, proctors = defaultProctors } = {}) {
+export function createApp({ origin = process.env.APP_ORIGIN || 'http://localhost:3000', durationSeconds, diagnosticsLog = false, candidates = defaultCandidates, proctors = defaultProctors, assessmentDataFile } = {}) {
+  candidates = new Map([...candidates].map(([key, value]) => [key, { ...value }]));
   const production = process.env.NODE_ENV === 'production';
   if (production && (!process.env.SESSION_SECRET || !origin.startsWith('https://'))) throw new Error('Production requires SESSION_SECRET and an HTTPS APP_ORIGIN. Replace the development memory session store before deployment.');
   const app = express();
@@ -21,20 +22,22 @@ export function createApp({ origin = process.env.APP_ORIGIN || 'http://localhost
   const manager = new SessionManager();
   const attempts = new Map();
   const exams = new Map();
+  const assessments = createAssessments({ candidates, proctors, exams, manager, dataFile: assessmentDataFile });
   app.use((req, res, next) => {
     res.set({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin', 'Permissions-Policy': 'camera=(self), microphone=(), display-capture=(self)', 'Content-Security-Policy': `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self' ${production ? 'wss:' : 'ws: wss:'}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'` });
     if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(req.method) && req.headers.origin !== origin) return res.status(403).json({ error: 'Invalid request origin.' });
     next();
   });
-  app.use(express.json({ limit: '16kb' }), (req, res, next) => (req.path === '/proctor' || req.path.startsWith('/proctor/') || req.path.startsWith('/api/proctor/') ? proctorSessionParser : sessionParser)(req, res, next));
+  app.use(express.json({ limit: '256kb' }), (req, res, next) => (req.path === '/proctor' || req.path.startsWith('/proctor/') || req.path.startsWith('/api/proctor/') ? proctorSessionParser : sessionParser)(req, res, next));
   const candidateFor = req => [...candidates.values()].find(c => c.id === req.session?.candidateId);
   const auth = (req, res, next) => candidateFor(req) ? next() : res.status(401).json({ error: 'Please sign in.' });
   function state(req) {
-    let exam = exams.get(req.session.candidateId);
-    if (!exam) { exam = { consent: false, startedAt: null, deadline: null, submittedAt: null, answers: {}, review: [], revision: 0 }; exams.set(req.session.candidateId, exam); }
-    if (exam.deadline && Date.now() >= exam.deadline && !exam.submittedAt) { exam.submittedAt = exam.deadline; manager.closeSession(req.sessionID); }
+    const exam = assessments.currentState(candidateFor(req));
+    if (exam.submittedAt) manager.closeSession(req.sessionID);
     return exam;
   }
+  const attemptMatches = (req, exam) => req.body?.attemptId === exam.attemptId || (candidateFor(req).examId === 'EXAM001' && req.body?.attemptId === undefined);
+
   app.post('/api/login', (req, res, next) => {
     const key = req.ip;
     const record = attempts.get(key) || { count: 0, until: Date.now() + 60000 };
@@ -51,43 +54,52 @@ export function createApp({ origin = process.env.APP_ORIGIN || 'http://localhost
   app.post('/api/logout', auth, (req, res) => { manager.closeSession(req.sessionID); req.session.destroy(() => { res.clearCookie('assessment.sid'); res.json({ ok: true }); }); });
   app.get('/api/me', auth, (req, res) => res.json({ candidate: publicCandidate(candidateFor(req)), video, screen, exam: state(req), serverNow: Date.now() }));
   app.post('/api/consent', auth, (req, res) => { if (req.body?.consent !== true) return res.status(400).json({ error: 'Consent is required.' }); state(req).consent = true; res.json({ ok: true }); });
-  app.get('/api/questions', auth, (req, res) => res.json({ questions }));
+  app.get('/api/questions', auth, (req, res) => res.json({ questions: assessments.publicQuestions(candidateFor(req)) }));
+  app.get('/api/assessments', auth, (req, res) => res.json({ assessments: assessments.candidateList(req.session.candidateId) }));
+  app.post('/api/assessments/:id/select', auth, (req, res) => res.json(assessments.select(candidateFor(req), req.params.id)));
   app.post('/api/exam/start', auth, (req, res) => {
     const exam = state(req), entry = manager.candidates.get(req.session.candidateId);
+    if (!attemptMatches(req, exam)) return res.status(409).json({ error: 'Assessment attempt changed. Return to My assessments and select it again.' });
     if (!exam.consent) return res.status(403).json({ error: 'Consent is required.' });
     if (exam.submittedAt) return res.status(409).json({ error: 'This examination has already been submitted.' });
     if (!entry?.registered || !entry.connected || entry.sessionId !== req.sessionID) return res.status(409).json({ error: 'Complete the WebSocket system check first.' });
-    if (!exam.startedAt) { exam.startedAt = Date.now(); exam.deadline = exam.startedAt + (durationSeconds ?? candidateFor(req).durationSeconds) * 1000; }
+    assessments.start(candidateFor(req), durationSeconds);
     res.json({ exam, serverNow: Date.now() });
   });
-  function validateProgress(body) {
-    return body && body.answers && typeof body.answers === 'object' && !Array.isArray(body.answers) && Object.keys(body.answers).length <= 10 && Object.entries(body.answers).every(([k, v]) => /^(10|[1-9])$/.test(k) && Number.isInteger(v) && v >= 0 && v <= 3) && Array.isArray(body.review) && body.review.length <= 10 && body.review.every(v => Number.isInteger(v) && v >= 1 && v <= 10) && Number.isSafeInteger(body.revision) && body.revision >= 0;
+  function validateProgress(body, candidate) {
+    const paper = assessments.publicQuestions(candidate), ids = new Set(paper.map(q => String(q.id)));
+    return body && body.answers && typeof body.answers === 'object' && !Array.isArray(body.answers) && Object.keys(body.answers).length <= paper.length && Object.entries(body.answers).every(([k, v]) => ids.has(k) && Number.isInteger(v) && v >= 0 && v < paper.find(q => String(q.id) === k).options.length) && Array.isArray(body.review) && body.review.length <= paper.length && body.review.every(v => Number.isInteger(v) && ids.has(String(v))) && Number.isSafeInteger(body.revision) && body.revision >= 0;
   }
   app.post('/api/exam/progress', auth, (req, res) => {
-    if (!validateProgress(req.body)) return res.status(400).json({ error: 'Invalid examination progress.' });
+    if (!validateProgress(req.body, candidateFor(req))) return res.status(400).json({ error: 'Invalid examination progress.' });
     const exam = state(req);
+    if (!attemptMatches(req, exam)) return res.status(409).json({ error: 'Assessment attempt changed. Reload My assessments.' });
     if (!exam.startedAt || exam.submittedAt) return res.status(409).json({ error: 'Examination is not active.', exam });
     if (req.body.revision >= exam.revision) Object.assign(exam, { answers: req.body.answers, review: [...new Set(req.body.review)], revision: req.body.revision });
+    assessments.persist();
     res.json({ exam });
   });
   app.post('/api/exam/submit', auth, (req, res) => {
-    if (!validateProgress(req.body)) return res.status(400).json({ error: 'Invalid examination progress.' });
+    if (!validateProgress(req.body, candidateFor(req))) return res.status(400).json({ error: 'Invalid examination progress.' });
     const exam = state(req);
+    if (!attemptMatches(req, exam)) return res.status(409).json({ error: 'Assessment attempt changed. Reload My assessments.' });
     if (!exam.startedAt) return res.status(409).json({ error: 'Examination has not started.' });
     if (!exam.submittedAt) { if (req.body.revision >= exam.revision) Object.assign(exam, { answers: req.body.answers, review: req.body.review, revision: req.body.revision }); exam.submittedAt = Date.now(); }
+    assessments.finish(exam);
     manager.closeSession(req.sessionID);
+    assessments.persist();
     res.json({ exam });
   });
   app.get('/healthz', (req, res) => res.json({ ok: true }));
   app.get('/api/diagnostics', auth, (req, res) => res.json(manager.diagnostics(req.session.candidateId)));
   const publicDir = fileURLToPath(new URL('../public/', import.meta.url));
-  const proctorPortal = createProctorPortal({ app, manager, candidates, proctors, exams, attempts, publicDir });
-  app.get(['/', '/instructions', '/system-check', '/exam', '/complete', '/diagnostics'], (req, res) => {
+  const proctorPortal = createProctorPortal({ app, manager, candidates, proctors, exams, attempts, publicDir, assessments });
+  app.get(['/', '/assessments', '/instructions', '/system-check', '/exam', '/complete', '/diagnostics'], (req, res) => {
     if (req.path !== '/' && !candidateFor(req)) return res.redirect('/');
     res.sendFile(publicDir + 'index.html');
   });
   app.use(express.static(publicDir, { index: false }));
-  app.use((err, req, res, next) => { console.error('Request error:', err.message); res.status(err.status || 500).json({ error: 'The server could not process this request.' }); });
+  app.use((err, req, res, next) => { console.error('Request error:', err.message); res.status(err.status || 500).json({ error: err.status ? err.message : 'The server could not process this request.' }); });
   const server = createServer(app);
   const wss = new WebSocketServer({ noServer: true, maxPayload: 512 * 1024 + 16, perMessageDeflate: false });
   server.on('upgrade', (req, socket, head) => {
@@ -208,7 +220,7 @@ export function createApp({ origin = process.env.APP_ORIGIN || 'http://localhost
     for (const entry of manager.candidates.values()) if (entry.connected) store.get(entry.sessionId, (err, sess) => {
       if (err || !sess || new Date(sess.cookie.expires) <= new Date()) entry.ws?.close(1008, 'Session expired');
       const exam = exams.get(entry.id);
-      if (exam?.deadline && Date.now() >= exam.deadline) { exam.submittedAt ??= exam.deadline; entry.ws?.close(1000, 'Exam time expired'); }
+      if (exam?.deadline && Date.now() >= exam.deadline) { assessments.expire(exam); entry.ws?.close(1000, 'Exam time expired'); }
     });
     for (const entry of manager.proctors.values()) store.get(entry.sessionId, (err, sess) => {
       if (err || !sess || new Date(sess.cookie.expires) <= new Date()) entry.ws?.close(1008, 'Session expired');

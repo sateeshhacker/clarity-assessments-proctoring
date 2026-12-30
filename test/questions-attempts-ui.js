@@ -1,0 +1,92 @@
+import { chromium, expect } from '@playwright/test';
+import { once } from 'node:events';
+import { mkdir, writeFile } from 'node:fs/promises';
+import assert from 'node:assert/strict';
+import { createApp } from '../server/app.js';
+
+const origin = 'http://localhost:3107', runtime = createApp({ origin });
+runtime.server.listen(3107, '127.0.0.1'); await once(runtime.server, 'listening');
+await mkdir('test-results', { recursive: true });
+const results = [], errors = [], pass = name => { results.push({ name, status: 'PASS' }); console.log('PASS', name); };
+let browser;
+try {
+  browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--auto-select-desktop-capture-source=Entire screen'] });
+  const admin = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const post = (path, body) => admin.request.post(origin + '/api/proctor' + path, { headers: { Origin: origin }, data: body });
+  await post('/login', { username: 'proctor01', password: 'Proctor@123' });
+  const draft = await (await post('/assessments', { name: 'Custom mathematics', durationMinutes: 12 })).json();
+  const page = await admin.newPage(); page.on('pageerror', e => errors.push(e.message));
+  await page.goto(origin + '/proctor'); await page.getByRole('tab', { name: 'Questions & answers' }).click();
+  await expect(page.locator('#paper-q-0')).toBeVisible();
+  await page.locator('#paper-attempts').fill('2');
+  await page.locator('#paper-q-0').fill('What is 6 plus 7?');
+  for (const [i, value] of ['12','13','14','15'].entries()) await page.locator(`#paper-q-0-o-${i}`).fill(value);
+  await page.locator('#paper-answer-0').selectOption('1');
+  await page.locator('#paper-add').click();
+  await page.locator('#paper-q-1').fill('What is 3 multiplied by 4?');
+  for (const [i, value] of ['7','9','11','12'].entries()) await page.locator(`#paper-q-1-o-${i}`).fill(value);
+  await page.locator('#paper-answer-1').selectOption('3');
+  await page.locator('#paper-save').click();
+  await expect(page.locator('#paper-feedback')).toContainText('Saved 2 questions and 2 allowed attempts');
+  await page.screenshot({ path: 'test-results/question-author.png', fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+  await page.screenshot({ path: 'test-results/question-author-mobile.png', fullPage: true });
+  pass('Proctor authors two questions, correct answers and a two-attempt limit; editor fits mobile');
+  await post(`/assessments/${draft.id}/enrollment`, { candidateIds: ['CAND001'] });
+  assert.equal((await post(`/assessments/${draft.id}/publish`, {})).status(), 200);
+  const second = await (await post('/assessments', { name: 'Separate language paper', durationMinutes: 5 })).json();
+  await post(`/assessments/${second.id}/paper`, { maxAttempts: 1, questions: [{ text: 'Which word is a noun?', options: ['Book','Quickly','Run','Blue'], correctAnswer: 0 }] });
+  await post(`/assessments/${second.id}/enrollment`, { candidateIds: ['CAND001'] }); await post(`/assessments/${second.id}/publish`, {});
+  const candidate = await browser.newContext({ permissions: ['camera'], viewport: { width: 1366, height: 720 } });
+  const cp = await candidate.newPage(); cp.on('pageerror', e => errors.push(e.message));
+  await cp.goto(origin); await cp.locator('#username').fill('candidate01'); await cp.locator('#password').fill('Candidate@123'); await cp.locator('#login-button').click();
+  await expect(cp.locator('[data-launch-assessment]')).toHaveCount(3);
+  await cp.screenshot({ path: 'test-results/candidate-assessment-list.png', fullPage: true });
+  pass('Candidate login lists all three enrolled assessments without replacing earlier enrollment');
+  let previousId;
+  for (let number = 1; number <= 2; number++) {
+    await cp.locator(`[data-launch-assessment="${draft.id}"]`).click();
+    await expect(cp.locator('.assessment-stats')).toContainText('12'); await expect(cp.locator('.assessment-stats')).toContainText('2');
+    const safe = await (await candidate.request.get(origin + '/api/questions')).json();
+    assert.equal(safe.questions.length, 2); assert.equal(JSON.stringify(safe).includes('correctAnswer'), false);
+    assert.equal(safe.questions.some(q => q.text.includes('noun')), false);
+    await cp.locator('#consent').check(); await cp.locator('#proceed').click();
+    await cp.locator('#run-checks').click(); await expect(cp.locator('#run-checks')).toBeEnabled({ timeout: 20000 });
+    assert.equal(await cp.locator('#check-error').textContent(), '');
+    await expect(cp.locator('#launch')).toBeEnabled(); await cp.locator('#launch').click();
+    await expect(cp.locator('#question-title')).toHaveText('What is 6 plus 7?'); await expect(cp.locator('.palette-button')).toHaveCount(2);
+    const current = (await (await candidate.request.get(origin + '/api/me')).json()).exam;
+    assert.equal(current.attemptNumber, number);
+    const resumed = await candidate.request.post(origin + '/api/exam/start', { headers: { Origin: origin }, data: { attemptId: current.attemptId } });
+    assert.equal((await resumed.json()).exam.attemptNumber, number);
+    if (previousId) {
+      const stale = await candidate.request.post(origin + '/api/exam/submit', { headers: { Origin: origin }, data: { attemptId: previousId, answers: {}, review: [], revision: 100 } });
+      assert.equal(stale.status(), 409);
+    }
+    previousId = current.attemptId;
+    await cp.locator('input[name=answer][value="1"]').check(); await cp.locator('#next').click();
+    await expect(cp.locator('#question-title')).toHaveText('What is 3 multiplied by 4?'); await cp.locator('input[name=answer][value="3"]').check();
+    await expect(cp.locator('#answered-count')).toHaveText('2/2');
+    if (number === 1) await cp.screenshot({ path: 'test-results/authored-candidate-exam.png', mask: [cp.locator('video')], maskColor: '#22334c' });
+    await cp.locator('#submit').click(); await expect(cp.locator('#submit-summary')).toContainText('2 of 2'); await cp.locator('#confirm-submit').click();
+    await expect(cp.locator('.completion')).toContainText('Score: 2 / 2');
+    await expect.poll(() => runtime.manager.candidates.get('CAND001')?.connected).toBe(false);
+    await cp.locator('#back-to-assessments').click();
+    if (number === 1) await expect(cp.locator(`[data-launch-assessment="${draft.id}"]`)).toHaveText('Try again');
+  }
+  pass('Authored questions render with dynamic counts, score correctly and allow exactly two real-media attempts');
+  await expect(cp.locator(`[data-launch-assessment="${draft.id}"]`)).toHaveCount(0);
+  await cp.locator('#completed-assessments').click(); await expect(cp.locator(`[data-assessment-id="${draft.id}"]`)).toContainText('No attempts remaining');
+  await cp.screenshot({ path: 'test-results/candidate-completed-assessments.png', fullPage: true });
+  const exhausted = await candidate.request.post(`${origin}/api/assessments/${draft.id}/select`, { headers: { Origin: origin }, data: {} }); assert.equal(exhausted.status(), 409);
+  await cp.reload(); await cp.locator('#completed-assessments').click(); await expect(cp.locator(`[data-assessment-id="${draft.id}"]`)).toBeVisible();
+  pass('Exhausted assessment moves to Completed and direct retries are rejected after reload');
+  await cp.locator('#available-assessments').click(); await cp.locator(`[data-launch-assessment="${second.id}"]`).click();
+  const separate = await (await candidate.request.get(origin + '/api/questions')).json(); assert.equal(separate.questions.length, 1); assert.equal(separate.questions[0].text, 'Which word is a noun?');
+  pass('Candidate can choose another enrolled assessment with its own isolated paper');
+  assert.deepEqual(errors, []); pass('No uncaught browser errors');
+} finally {
+  await writeFile('test-results/questions-attempts-ui-results.json', JSON.stringify({ results, errors }, null, 2));
+  await browser?.close(); await runtime.close();
+}

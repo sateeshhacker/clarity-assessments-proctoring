@@ -28,22 +28,28 @@ Ten candidate accounts (`candidate01` through `candidate10`, IDs `CAND001` throu
 | Proctor assignment | `PROCTOR001` |
 | Duration | 30 minutes |
 
-**Proctor (`PROCTOR001`):**
+**Proctors (`PROCTOR001`–`PROCTOR003`):**
 
 | Field | Value |
 |---|---|
-| Username | `proctor01` |
+| Usernames | `proctor01`, `proctor02`, `proctor03` |
 | Password | `Proctor@123` |
-| Proctor | Test Proctor 01 / `PROCTOR001` |
+| Proctors | Test Proctor 01–03 / `PROCTOR001`–`PROCTOR003` |
 | Capacity | Up to 10 assigned candidates |
 
-Candidate workflow: sign in at `/` → read instructions → consent → run system check (camera + screen share) → allow camera and share screen → launch examination. Candidate diagnostics are available at **http://localhost:3000/diagnostics** after candidate login (open in a separate tab; it does not claim a second streaming connection).
+Candidate workflow: sign in at `/` → choose an enrolled assessment from Available → read instructions → consent → run system check (camera + screen share) → allow camera and share screen → launch examination. Candidate diagnostics are available at **http://localhost:3000/diagnostics** after candidate login (open in a separate tab; it does not claim a second streaming connection).
 
 During the examination, the branding header, setup steps, and footer are removed. The compact workspace keeps questions, navigation, the timer, submission, and monitoring inside the viewport. Exceptionally long content or very small/zoomed viewports can scroll within the question/sidebar region while the page itself stays fixed.
 
 Proctor chat is collapsed to the message icon beside the timer. A numbered badge counts unread proctor messages and announcements; candidate replies do not count. Opening the conversation marks visible messages read. Read IDs are kept per candidate/exam in tab session storage, so reconnecting does not count the same history again. New messages do not move focus from an answer, Escape closes chat, and failed sends retain the draft for retry.
 
 Proctor workflow: sign in at `/proctor` (even in the same browser, using the separate `proctor.sid` cookie) → view all 10 assigned candidate live cameras and screen previews → click any camera or screen to open focused monitoring. The focused view includes a thumbnail rail for switching candidates, a large primary feed, a secondary preview, and individual chat. Click the secondary preview to swap camera and screen; use the back button or Escape to return to the grid. The messages toolbar button opens broadcast/individual chat in the grid.
+
+### Assessment management
+
+The **Assessments & enrollment** tab creates drafts and enrolls candidates in multiple assessments. In **Questions & answers**, the creator writes 1–100 single-choice questions, supplies the answer key and sets 1–10 allowed attempts. New assessments cannot publish without their own paper. Candidates choose from Available and Completed assessment lists; launching uses one attempt, resuming does not, and exhausted assessments move to Completed. The selected assessment determines which proctor receives webcam and screen streams. Drafts, papers, enrollments, answers, scores and attempt history persist locally in the gitignored `data/assessments.json`. Existing published assessments retain their previous sample paper; published papers are locked.
+
+See [the full verification guide](docs/ASSESSMENT-MANAGEMENT.md) for account details, workflow, API, persistence boundaries and tests. Run `npm run test:assessment:ui` for the new browser checks.
 
 ### Reference-based proctor design
 
